@@ -1,0 +1,516 @@
+{
+  "info": {
+    "name": "walleo — Wallet & Crédito API",
+    "description": "Colección de la API REST de walleo (wallet digital + sistema de crédito).\n\n**Flujo sugerido:**\n1. `Auth / Login admin` y `Auth / Registro` (guardan tokens automáticamente).\n2. `Wallets / Crear wallet` (guarda `wallet_uuid`).\n3. Operaciones de `Transacciones` — todas requieren header `Idempotency-Key` (se genera con `{{$guid}}`).\n4. `Créditos`: solicitar → aprobar (admin) → pagar cuotas.\n\nUsuarios seed (password `Password123!`): admin@walleo.dev (admin), maria@example.com, juan@example.com, sofia@example.com, carlos@example.com, lucia@example.com.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:3000" },
+    { "key": "token", "value": "" },
+    { "key": "admin_token", "value": "" },
+    { "key": "wallet_uuid", "value": "" },
+    { "key": "wallet_destino_uuid", "value": "" },
+    { "key": "credito_uuid", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health check",
+          "request": { "method": "GET", "url": "{{base_url}}/health" },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('db ok', () => pm.expect(pm.response.json().db).to.eql('ok'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Registro",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/auth/register",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"demo-{{$randomInt}}@example.com\",\n  \"password\": \"Password123!\",\n  \"nombre\": \"Demo\",\n  \"apellido\": \"Postman\",\n  \"ingreso_mensual\": 35000\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.test('devuelve token', () => pm.expect(json.token).to.be.a('string'));",
+                  "pm.collectionVariables.set('token', json.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login (cliente seed)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"maria@example.com\",\n  \"password\": \"Password123!\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('token', pm.response.json().token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login admin",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@walleo.dev\",\n  \"password\": \"Password123!\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('admin_token', pm.response.json().token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login con credenciales inválidas (401)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"maria@example.com\",\n  \"password\": \"incorrecta\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('código INVALID_CREDENTIALS', () => pm.expect(pm.response.json().error.code).to.eql('INVALID_CREDENTIALS'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Wallets",
+      "item": [
+        {
+          "name": "Crear wallet",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/wallets",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"divisa\": \"USD\"\n}" }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('wallet_uuid', pm.response.json().wallet.uuid);",
+                  "}",
+                  "pm.test('201 creada o 409 ya existía', () => pm.expect([201, 409]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Listar mis wallets",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/wallets",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const ws = pm.response.json().wallets;",
+                  "pm.test('devuelve wallets', () => pm.expect(ws).to.be.an('array'));",
+                  "if (ws.length) pm.collectionVariables.set('wallet_uuid', ws[0].uuid);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Consultar saldo",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/wallets/{{wallet_uuid}}",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('incluye balance', () => pm.expect(pm.response.json().wallet.balance).to.exist);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Historial (paginación keyset)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/wallets/{{wallet_uuid}}/transactions?limit=10",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "wallets", "{{wallet_uuid}}", "transactions"],
+              "query": [
+                { "key": "limit", "value": "10" },
+                { "key": "cursor", "value": "", "disabled": true }
+              ]
+            },
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('estructura de paginación', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json).to.have.keys(['transacciones', 'next_cursor']);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Transacciones",
+      "item": [
+        {
+          "name": "Depósito",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/transactions/deposit",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"wallet_uuid\": \"{{wallet_uuid}}\",\n  \"monto\": \"1500.00\",\n  \"descripcion\": \"Depósito desde Postman\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('transacción completada', () => pm.expect(pm.response.json().transaccion.estado).to.eql('completada'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Retiro",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/transactions/withdraw",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"wallet_uuid\": \"{{wallet_uuid}}\",\n  \"monto\": \"200.00\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": ["pm.test('status 201', () => pm.response.to.have.status(201));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Retiro con fondos insuficientes (422)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/transactions/withdraw",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"wallet_uuid\": \"{{wallet_uuid}}\",\n  \"monto\": \"99999999.00\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 422', () => pm.response.to.have.status(422));",
+                  "pm.test('código INSUFFICIENT_FUNDS', () => pm.expect(pm.response.json().error.code).to.eql('INSUFFICIENT_FUNDS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transferencia",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/transactions/transfer",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"wallet_origen_uuid\": \"{{wallet_uuid}}\",\n  \"wallet_destino_uuid\": \"{{wallet_destino_uuid}}\",\n  \"monto\": \"100.00\",\n  \"descripcion\": \"Transferencia de prueba\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": ["pm.test('status 201', () => pm.response.to.have.status(201));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Depósito sin Idempotency-Key (400)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/transactions/deposit",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"wallet_uuid\": \"{{wallet_uuid}}\",\n  \"monto\": \"10.00\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('exige Idempotency-Key', () => pm.expect(pm.response.json().error.code).to.eql('IDEMPOTENCY_KEY_REQUIRED'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Créditos",
+      "item": [
+        {
+          "name": "Solicitar crédito",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/credits",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"wallet_uuid\": \"{{wallet_uuid}}\",\n  \"monto\": 25000,\n  \"plazo_meses\": 12,\n  \"proposito\": \"Capital de trabajo\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "const c = pm.response.json().credito;",
+                  "pm.test('estado solicitado', () => pm.expect(c.estado).to.eql('solicitado'));",
+                  "pm.collectionVariables.set('credito_uuid', c.uuid);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Listar créditos",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/credits",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "credits"],
+              "query": [{ "key": "estado", "value": "solicitado", "disabled": true }]
+            },
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": ["pm.test('status 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Detalle + plan de pagos",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/credits/{{credito_uuid}}",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('incluye plan_pagos', () => pm.expect(pm.response.json().plan_pagos).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Aprobar crédito (admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/credits/{{credito_uuid}}/approve",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{}" }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test('crédito activo tras desembolso', () => pm.expect(json.credito.estado).to.eql('activo'));",
+                  "pm.test('plan de pagos generado', () => pm.expect(json.plan_pagos.length).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rechazar crédito (admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/credits/{{credito_uuid}}/reject",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"motivo\": \"Capacidad de pago insuficiente\"\n}" }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('200 rechazado o 409 ya resuelto', () => pm.expect([200, 409]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pagar cuota",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/credits/{{credito_uuid}}/payments",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"wallet_uuid\": \"{{wallet_uuid}}\"\n}" }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('devuelve cuota pagada', () => pm.expect(pm.response.json().cuota_pagada.numero_cuota).to.be.a('number'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

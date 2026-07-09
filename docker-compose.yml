@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: walleo-db
+    environment:
+      POSTGRES_USER: walleo
+      POSTGRES_PASSWORD: walleo
+      POSTGRES_DB: walleo
+    ports:
+      - "5433:5432"
+    volumes:
+      # Los scripts se ejecutan en orden alfabético al crear el volumen:
+      # 01-schema → 02-functions → 03-seed
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+      - walleo_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U walleo -d walleo"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  db_test:
+    image: postgres:16-alpine
+    container_name: walleo-db-test
+    environment:
+      POSTGRES_USER: walleo
+      POSTGRES_PASSWORD: walleo
+      POSTGRES_DB: walleo_test
+    ports:
+      - "5434:5432"
+    volumes:
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql/data # efímera: cada `up` parte de cero
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U walleo -d walleo_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  walleo_data:
